@@ -1,0 +1,584 @@
+```html
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>snehal</title>
+  <!-- Load Google Font 'Great Vibes' for the luminous cursive signature -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Great+Vibes&display=swap" rel="stylesheet" />
+  <style>
+    /* Reset and pure pitch-black background */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #000000;
+      overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      user-select: none;
+      touch-action: none;
+    }
+
+    /* Fullscreen interactive canvas */
+    #botanicalCanvas {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      display: block;
+      z-index: 1;
+      cursor: pointer;
+    }
+
+    /* Subtle radial vignette and soft ambient bloom glow */
+    .ambient-glow {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 0;
+      background:
+        radial-gradient(circle at 50% 42%, rgba(255, 190, 215, 0.08) 0%, rgba(255, 125, 175, 0.03) 24%, rgba(0, 0, 0, 0) 58%),
+        radial-gradient(circle at 50% 72%, rgba(18, 115, 65, 0.08) 0%, rgba(0, 0, 0, 0) 46%),
+        radial-gradient(ellipse at center, rgba(0, 0, 0, 0) 42%, rgba(0, 0, 0, 0.78) 100%);
+    }
+
+    /* Minimal overlay: ONLY the cursive signature at the bottom */
+    .signature-overlay {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 2;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      align-items: center;
+      padding-bottom: clamp(24px, 5vh, 52px);
+    }
+
+    .signature {
+      font-family: 'Great Vibes', cursive;
+      font-size: clamp(54px, 9.5vw, 96px);
+      font-weight: 400;
+      line-height: 1;
+      letter-spacing: 0.03em;
+      color: #fffaf9;
+      opacity: 0;
+      transform: translateY(14px);
+      text-shadow:
+        0 0 12px rgba(255, 232, 242, 0.85),
+        0 0 28px rgba(255, 170, 210, 0.55),
+        0 0 54px rgba(235, 105, 160, 0.34);
+      animation:
+        signatureReveal 2.6s cubic-bezier(0.22, 1, 0.36, 1) 2.2s forwards,
+        breatheGlow 4.8s ease-in-out 4.8s infinite;
+    }
+
+    @keyframes signatureReveal {
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    @keyframes breatheGlow {
+      0%, 100% {
+        text-shadow:
+          0 0 12px rgba(255, 232, 242, 0.82),
+          0 0 28px rgba(255, 170, 210, 0.52),
+          0 0 54px rgba(235, 105, 160, 0.30);
+      }
+      50% {
+        text-shadow:
+          0 0 16px rgba(255, 248, 252, 1),
+          0 0 36px rgba(255, 182, 218, 0.78),
+          0 0 68px rgba(242, 120, 175, 0.50);
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="ambient-glow"></div>
+  <canvas id="botanicalCanvas"></canvas>
+
+  <div class="signature-overlay">
+    <div class="signature">snehal</div>
+  </div>
+
+  <script>
+    (() => {
+      const canvas = document.getElementById('botanicalCanvas');
+      const ctx = canvas.getContext('2d');
+
+      let width = 0;
+      let height = 0;
+      let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+      // Timeline control for the firefly formation & replay
+      let startTime = null;
+      let lastTime = 0;
+      let formationStart = 0; // relative to elapsed time
+
+      // Subtle mouse / touch parallax
+      const pointer = {
+        targetX: 0,
+        targetY: 0,
+        x: 0,
+        y: 0
+      };
+
+      // Firefly arrays
+      const formationFireflies = [];
+      const orbitingFireflies = [];
+      const rippleBurst = [];
+
+      // Deterministic pseudo-random generator for stable petal speckles
+      function mulberry32(seed) {
+        return function () {
+          let t = (seed += 0x6d2b79f5);
+          t = Math.imul(t ^ (t >>> 15), t | 1);
+          t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      function clamp(val, min = 0, max = 1) {
+        return Math.max(min, Math.min(max, val));
+      }
+
+      function easeOutCubic(x) {
+        return 1 - Math.pow(1 - x, 3);
+      }
+
+      function easeInOutCubic(x) {
+        return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+      }
+
+      function resize() {
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        width = window.innerWidth;
+        height = window.innerHeight;
+        canvas.width = Math.round(width * dpr);
+        canvas.height = Math.round(height * dpr);
+        canvas.style.width = `${width}px`;
+        canvas.style.height = `${height}px`;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      // Three detailed Lilium orientalis blossoms
+      const flowerSpecs = [
+        { id: 1, ox: -0.145, oy: -0.11, scale: 0.94, rot: -0.34, petalSeed: 101, openDelay: 2.3, swayPhase: 0.0 },
+        { id: 2, ox: 0.125, oy: -0.025, scale: 1.08, rot: 0.28, petalSeed: 202, openDelay: 2.1, swayPhase: 1.7 },
+        { id: 3, ox: -0.12, oy: 0.13, scale: 0.90, rot: -0.18, petalSeed: 303, openDelay: 2.5, swayPhase: 3.1 }
+      ];
+
+      // Precompute petal speckles
+      const speckleMap = {};
+      flowerSpecs.forEach((f) => {
+        speckleMap[f.id] = [];
+        const rand = mulberry32(f.petalSeed);
+        for (let p = 0; p < 6; p++) {
+          const dots = [];
+          const count = 26 + Math.floor(rand() * 14);
+          for (let d = 0; d < count; d++) {
+            const dist = 0.14 + Math.pow(rand(), 1.35) * 0.56;
+            const spread = (rand() - 0.5) * 0.55 * (1 - dist * 0.45);
+            dots.push({
+              dist,
+              spread,
+              size: 0.011 + rand() * 0.019,
+              alpha: 0.55 + rand() * 0.42
+            });
+          }
+          speckleMap[f.id].push(dots);
+        }
+      });
+
+      // Build formation fireflies targeting stems, leaves, buds, and blossoms
+      function initFireflies(scatter = false) {
+        formationFireflies.length = 0;
+        const total = 260;
+
+        for (let i = 0; i < total; i++) {
+          // Spawn around screen edges with organic radial spread
+          const edge = Math.floor(Math.random() * 4);
+          let sx, sy;
+          if (scatter) {
+            sx = width * 0.5 + (Math.random() - 0.5) * width * 1.1;
+            sy = height * 0.45 + (Math.random() - 0.5) * height * 1.1;
+          } else if (edge === 0) {
+            sx = Math.random() * width;
+            sy = -30 - Math.random() * 80;
+          } else if (edge === 1) {
+            sx = width + 30 + Math.random() * 80;
+            sy = Math.random() * height;
+          } else if (edge === 2) {
+            sx = Math.random() * width;
+            sy = height + 30 + Math.random() * 80;
+          } else {
+            sx = -30 - Math.random() * 80;
+            sy = Math.random() * height;
+          }
+
+          // Assign each firefly to a part of the bouquet (normalized local offsets)
+          let group, tx, ty, colorType, delay;
+          const r = Math.random();
+
+          if (r < 0.24) {
+            // Stems & leaves (emerald green & gold sparks)
+            group = 'stem';
+            const stemChoice = (i % 3) - 1;
+            const t = Math.random();
+            tx = stemChoice * 0.08 * t + (Math.random() - 0.5) * 0.16 * (1 - t * 0.4);
+            ty = -0.02 - t * 0.46;
+            colorType = Math.random() > 0.25 ? 'emerald' : 'gold';
+            delay = 0.05 + t * 0.7;
+          } else if (r < 0.36) {
+            // Two blush-tipped buds
+            group = 'bud';
+            const isTop = Math.random() > 0.4;
+            tx = isTop ? -0.01 + (Math.random() - 0.5) * 0.04 : 0.06 + (Math.random() - 0.5) * 0.04;
+            ty = isTop ? -0.55 - Math.random() * 0.09 : -0.47 - Math.random() * 0.08;
+            colorType = Math.random() > 0.45 ? 'pink' : 'gold';
+            delay = 0.55 + Math.random() * 0.55;
+          } else {
+            // Three speckled white-and-pink blossoms
+            group = 'flower';
+            const spec = flowerSpecs[Math.floor(Math.random() * flowerSpecs.length)];
+            const angle = Math.random() * Math.PI * 2;
+            const rad = Math.pow(Math.random(), 0.7) * 0.13 * spec.scale;
+            tx = spec.ox * 0.92 + Math.cos(angle) * rad;
+            ty = -0.33 + spec.oy + Math.sin(angle) * rad;
+            const cRand = Math.random();
+            colorType = cRand > 0.62 ? 'white' : cRand > 0.24 ? 'pink' : 'gold';
+            delay = 0.65 + Math.random() * 0.95;
+          }
+
+          formationFireflies.push({
+            sx,
+            sy,
+            tx,
+            ty,
+            delay,
+            duration: 1.8 + Math.random() * 1.15,
+            size: 1.2 + Math.random() * 2.4,
+            swirlAmp: (25 + Math.random() * 65) * (Math.random() > 0.5 ? 1 : -1),
+            swirlFreq: 2.0 + Math.random() * 2.5,
+            phase: Math.random() * Math.PI * 2,
+            colorType,
+            group
+          });
+        }
+
+        // Orbiting ambient fireflies that drift forever around the formed flower
+        orbitingFireflies.length = 0;
+        for (let i = 0; i < 42; i++) {
+          const cRand = Math.random();
+          orbitingFireflies.push({
+            x: Math.random() * width,
+            y: Math.random() * height,
+            r: 0.9 + Math.random() * 2.0,
+            vx: (Math.random() - 0.5) * 0.35,
+            vy: -0.15 - Math.random() * 0.4,
+            phase: Math.random() * Math.PI * 2,
+            orbitSpeed: 0.5 + Math.random() * 1.0,
+            colorType: cRand > 0.55 ? 'gold' : cRand > 0.25 ? 'pink' : cRand > 0.1 ? 'white' : 'emerald',
+            alpha: 0.28 + Math.random() * 0.6
+          });
+        }
+      }
+
+      // Soft firefly color helper
+      function getFireflyColors(type, alpha) {
+        if (type === 'gold') {
+          return { fill: `rgba(255, 224, 140, ${alpha})`, glow: 'rgba(255, 195, 75, 0.85)' };
+        }
+        if (type === 'pink') {
+          return { fill: `rgba(255, 185, 218, ${alpha})`, glow: 'rgba(255, 130, 190, 0.85)' };
+        }
+        if (type === 'emerald') {
+          return { fill: `rgba(120, 255, 168, ${alpha})`, glow: 'rgba(45, 220, 115, 0.85)' };
+        }
+        return { fill: `rgba(255, 252, 248, ${alpha})`, glow: 'rgba(255, 235, 245, 0.85)' };
+      }
+
+      // Draw a translucent glowing cellular-wireframe emerald stem
+      function drawWireframeStem(x0, y0, cx, cy, x1, y1, baseWidth, growth, time) {
+        if (growth <= 0.01) return;
+        const steps = 22;
+        const maxStep = Math.floor(steps * growth);
+
+        function pt(t) {
+          const inv = 1 - t;
+          return {
+            x: inv * inv * x0 + 2 * inv * t * cx + t * t * x1,
+            y: inv * inv * y0 + 2 * inv * t * cy + t * t * y1
+          };
+        }
+
+        function normal(t) {
+          const dx = 2 * (1 - t) * (cx - x0) + 2 * t * (x1 - cx);
+          const dy = 2 * (1 - t) * (cy - y0) + 2 * t * (y1 - cy);
+          const len = Math.hypot(dx, dy) || 1;
+          return { x: -dy / len, y: dx / len };
+        }
+
+        ctx.save();
+        ctx.beginPath();
+        for (let i = 0; i <= maxStep; i++) {
+          const t = i / steps;
+          const p = pt(t);
+          const n = normal(t);
+          const w = baseWidth * (1 - t * 0.35);
+          if (i === 0) ctx.moveTo(p.x + n.x * w, p.y + n.y * w);
+          else ctx.lineTo(p.x + n.x * w, p.y + n.y * w);
+        }
+        for (let i = maxStep; i >= 0; i--) {
+          const t = i / steps;
+          const p = pt(t);
+          const n = normal(t);
+          const w = baseWidth * (1 - t * 0.35);
+          ctx.lineTo(p.x - n.x * w, p.y - n.y * w);
+        }
+        ctx.closePath();
+
+        const stemGrad = ctx.createLinearGradient(x0, y0, x1, y1);
+        stemGrad.addColorStop(0, 'rgba(18, 92, 46, 0.75)');
+        stemGrad.addColorStop(0.5, 'rgba(32, 145, 72, 0.8)');
+        stemGrad.addColorStop(1, 'rgba(58, 178, 92, 0.86)');
+        ctx.fillStyle = stemGrad;
+        ctx.shadowColor = 'rgba(50, 210, 105, 0.38)';
+        ctx.shadowBlur = 10;
+        ctx.fill();
+
+        ctx.shadowBlur = 0;
+        ctx.lineWidth = 1.1;
+        ctx.strokeStyle = 'rgba(110, 235, 145, 0.55)';
+        ctx.stroke();
+
+        // Internal longitudinal wireframe veins
+        const veinOffsets = [-0.45, 0, 0.45];
+        veinOffsets.forEach((off, idx) => {
+          ctx.beginPath();
+          for (let i = 0; i <= maxStep; i++) {
+            const t = i / steps;
+            const p = pt(t);
+            const n = normal(t);
+            const w = baseWidth * (1 - t * 0.35) * off;
+            const vx = p.x + n.x * w;
+            const vy = p.y + n.y * w;
+            if (i === 0) ctx.moveTo(vx, vy);
+            else ctx.lineTo(vx, vy);
+          }
+          ctx.lineWidth = idx === 1 ? 1.0 : 0.65;
+          ctx.strokeStyle = idx === 1
+            ? 'rgba(160, 255, 185, 0.5)'
+            : 'rgba(100, 225, 140, 0.3)';
+          ctx.stroke();
+        });
+
+        // Subtle cellular cross-ribs
+        for (let i = 2; i < maxStep; i += 2) {
+          const t = i / steps;
+          const p = pt(t);
+          const n = normal(t);
+          const w = baseWidth * (1 - t * 0.35);
+          const shimmer = 0.22 + 0.14 * Math.sin(time * 2 - t * 6);
+          ctx.lineWidth = 0.55;
+          ctx.strokeStyle = `rgba(125, 245, 160, ${shimmer.toFixed(3)})`;
+          ctx.beginPath();
+          ctx.moveTo(p.x - n.x * w, p.y - n.y * w);
+          ctx.lineTo(p.x + n.x * w, p.y + n.y * w);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // Draw a lanceolate pointed emerald leaf with glowing midrib & lateral veins
+      function drawLeaf(x, y, angle, length, maxWidth, unfold, sway) {
+        if (unfold <= 0.02) return;
+        const len = length * unfold;
+        const w = maxWidth * Math.sin(unfold * Math.PI * 0.5);
+
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(angle + sway);
+
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.bezierCurveTo(len * 0.28, -w, len * 0.72, -w * 0.65, len, 0);
+        ctx.bezierCurveTo(len * 0.72, w * 0.65, len * 0.28, w, 0, 0);
+        ctx.closePath();
+
+        const grad = ctx.createLinearGradient(0, 0, len, 0);
+        grad.addColorStop(0, 'rgba(14, 78, 38, 0.85)');
+        grad.addColorStop(0.45, 'rgba(26, 128, 62, 0.78)');
+        grad.addColorStop(1, 'rgba(62, 185, 95, 0.68)');
+        ctx.fillStyle = grad;
+        ctx.shadowColor = 'rgba(60, 215, 110, 0.28)';
+        ctx.shadowBlur = 8;
+        ctx.fill();
+
+        ctx.shadowBlur = 0;
+        ctx.lineWidth = 0.9;
+        ctx.strokeStyle = 'rgba(115, 240, 150, 0.48)';
+        ctx.stroke();
+
+        // Central midrib
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.quadraticCurveTo(len * 0.5, 0, len * 0.96, 0);
+        ctx.lineWidth = 1.05;
+        ctx.strokeStyle = 'rgba(175, 255, 195, 0.65)';
+        ctx.stroke();
+
+        // Lateral wireframe veins
+        const ribCount = 6;
+        ctx.lineWidth = 0.5;
+        ctx.strokeStyle = 'rgba(120, 240, 155, 0.3)';
+        for (let i = 1; i <= ribCount; i++) {
+          const t = i / (ribCount + 1);
+          const rx = len * t;
+          const rw = w * Math.sin(t * Math.PI) * 0.82;
+          ctx.beginPath();
+          ctx.moveTo(rx, 0);
+          ctx.quadraticCurveTo(rx + len * 0.06, -rw * 0.5, rx + len * 0.11, -rw * 0.78);
+          ctx.moveTo(rx, 0);
+          ctx.quadraticCurveTo(rx + len * 0.06, rw * 0.5, rx + len * 0.11, rw * 0.78);
+          ctx.stroke();
+        }
+
+        ctx.restore();
+      }
+
+      // Draw an unopened Oriental lily bud
+      function drawBud(x, y, angle, scale, growth) {
+        if (growth <= 0.02) return;
+        const s = scale * growth;
+
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(angle);
+        ctx.scale(s, s);
+
+        ctx.shadowColor = 'rgba(255, 155, 190, 0.45)';
+        ctx.shadowBlur = 16;
+
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.bezierCurveTo(-18, -14, -22, -48, 0, -82);
+        ctx.bezierCurveTo(22, -48, 18, -14, 0, 0);
+        ctx.closePath();
+
+        const budGrad = ctx.createLinearGradient(0, 0, 0, -82);
+        budGrad.addColorStop(0, '#1f6e3a');
+        budGrad.addColorStop(0.28, '#4a8f4c');
+        budGrad.addColorStop(0.55, '#d6a2ad');
+        budGrad.addColorStop(0.82, '#f29ab8');
+        budGrad.addColorStop(1, '#fff0f5');
+        ctx.fillStyle = budGrad;
+        ctx.fill();
+
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = 'rgba(130, 55, 78, 0.35)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(0, -4);
+        ctx.quadraticCurveTo(-7, -40, 0, -80);
+        ctx.moveTo(0, -4);
+        ctx.quadraticCurveTo(7, -40, 0, -80);
+        ctx.stroke();
+
+        ctx.strokeStyle = 'rgba(255, 240, 245, 0.55)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(0, -10);
+        ctx.lineTo(0, -76);
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      // Draw a single ruffled petal with magenta speckles
+      function drawPetal(angle, length, width, isInner, speckles, openAmt) {
+        const len = length * openAmt;
+        const w = width * (0.45 + 0.55 * openAmt);
+
+        ctx.save();
+        ctx.rotate(angle);
+
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.bezierCurveTo(len * 0.22, -w * 0.85, len * 0.52, -w * 1.12, len * 0.78, -w * 0.48);
+        ctx.quadraticCurveTo(len * 0.92, -w * 0.2, len, 0);
+        ctx.quadraticCurveTo(len * 0.92, w * 0.2, len * 0.78, w * 0.48);
+        ctx.bezierCurveTo(len * 0.52, w * 1.12, len * 0.22, w * 0.85, 0, 0);
+        ctx.closePath();
+
+        ctx.shadowColor = isInner ? 'rgba(255, 195, 220, 0.45)' : 'rgba(255, 225, 238, 0.36)';
+        ctx.shadowBlur = 18;
+
+        const grad = ctx.createRadialGradient(len * 0.08, 0, len * 0.04, len * 0.34, 0, len * 0.78);
+        grad.addColorStop(0, '#c82d6c');
+        grad.addColorStop(0.22, '#e66c9c');
+        grad.addColorStop(0.48, '#f8bed5');
+        grad.addColorStop(0.75, '#fff5f9');
+        grad.addColorStop(1, '#ffffff');
+        ctx.fillStyle = grad;
+        ctx.fill();
+
+        ctx.shadowBlur = 0;
+        ctx.lineWidth = 0.75;
+        ctx.strokeStyle = 'rgba(255, 215, 232, 0.45)';
+        ctx.stroke();
+
+        // Pale central nectary line
+        const necGrad = ctx.createLinearGradient(0, 0, len * 0.58, 0);
+        necGrad.addColorStop(0, 'rgba(130, 178, 86, 0.78)');
+        necGrad.addColorStop(0.45, 'rgba(195, 218, 152, 0.48)');
+        necGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        ctx.strokeStyle = necGrad;
+        ctx.lineWidth = 2.6;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(2, 0);
+        ctx.lineTo(len * 0.55, 0);
+        ctx.stroke();
+
+        // Crimson-magenta speckles near inner throat
+        if (openAmt > 0.25) {
+          speckles.forEach((dot) => {
+            const dx = len * dot.dist;
+            const dy = w * dot.spread;
+            const r = length * dot.size * openAmt;
+            ctx.beginPath();
+            ctx.ellipse(dx, dy, r * 1.15, r * 0.82, 0, 0, Math.PI * 2);
+            ctx.fillStyle = `rgba(148, 14, 58, ${(dot.alpha * openAmt).toFixed(3)})`;
+            ctx.fill();
+          });
+        }
+
+        ctx.restore();
+      }
+
+      // Draw a full 6-petal Lilium orientalis blossom
+      function drawLilyBloom(x, y, scale, rotation, spec, openAmt, time) {
+        if (openAmt <= 0.02) return;
+        const baseLen = 104 * scale;
+        const baseWid = 35 * scale;
+        const speckles = speckleMap[spec.id];
+
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(rotation);
+
+        // Soft behind-flower glow
+        const halo = ctx.createRadialGradient(0, 0, 0, 0, 0, baseLen * 1.15);
